@@ -25,7 +25,8 @@ export async function POST(req: Request) {
 
   await ensureBrandsTables();
 
-  const { name, imageUrl, publicId, order } = await req.json();
+  const { name, imageUrl, publicId, order, posX, posY, scale } =
+    await req.json();
   if (!name || !imageUrl) {
     return NextResponse.json(
       { error: "Name and image URL are required" },
@@ -46,6 +47,9 @@ export async function POST(req: Request) {
       imageUrl: imageUrl.trim(),
       publicId: publicId?.trim() || null,
       order: finalOrder,
+      posX: typeof posX === "number" ? posX : 0,
+      posY: typeof posY === "number" ? posY : 0,
+      scale: typeof scale === "number" ? scale : 1,
     })
     .returning();
 

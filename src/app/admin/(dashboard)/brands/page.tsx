@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import Script from "next/script";
 import { generateCloudinarySignature } from "@/lib/cloudinary-client";
 import {
@@ -26,6 +26,97 @@ interface BrandLogo {
   imageUrl: string;
   publicId?: string | null;
   order: number;
+  posX?: number | null;
+  posY?: number | null;
+  scale?: number | null;
+}
+
+interface LogoPlacement {
+  posX: number;
+  posY: number;
+  scale: number;
+}
+
+function LogoPlacementEditor({
+  imageUrl,
+  placement,
+  onChange,
+}: {
+  imageUrl: string;
+  placement: LogoPlacement;
+  onChange: (placement: LogoPlacement) => void;
+}) {
+  const dragRef = useRef({ x: 0, y: 0, posX: 0, posY: 0, active: false });
+
+  const handlePointerDown = (event: React.PointerEvent<HTMLDivElement>) => {
+    dragRef.current = {
+      x: event.clientX,
+      y: event.clientY,
+      posX: placement.posX,
+      posY: placement.posY,
+      active: true,
+    };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+
+  const handlePointerMove = (event: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current.active) return;
+    const deltaX = ((event.clientX - dragRef.current.x) / 260) * 100;
+    const deltaY = ((event.clientY - dragRef.current.y) / 140) * 100;
+    onChange({
+      ...placement,
+      posX: Math.max(-50, Math.min(50, dragRef.current.posX + deltaX)),
+      posY: Math.max(-50, Math.min(50, dragRef.current.posY + deltaY)),
+    });
+  };
+
+  const stopDragging = (event: React.PointerEvent<HTMLDivElement>) => {
+    dragRef.current.active = false;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  return (
+    <div className="space-y-3 rounded-lg border border-white/10 bg-black/50 p-3">
+      <div
+        className="relative mx-auto flex h-[140px] w-full max-w-[260px] cursor-grab items-center justify-center overflow-hidden rounded border border-dashed border-white/25 bg-zinc-900 active:cursor-grabbing"
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={stopDragging}
+        onPointerCancel={stopDragging}
+      >
+        {imageUrl && (
+          <img
+            src={imageUrl}
+            alt="Logo placement preview"
+            draggable={false}
+            className="pointer-events-none max-h-full max-w-full object-contain"
+            style={{
+              transform: `translate(${placement.posX}%, ${placement.posY}%) scale(${placement.scale})`,
+            }}
+          />
+        )}
+        <span className="pointer-events-none absolute bottom-2 left-0 right-0 text-center text-[9px] uppercase tracking-widest text-white/40">
+          Drag to position
+        </span>
+      </div>
+      <label className="block text-[10px] font-mono uppercase tracking-wider text-zinc-400">
+        Scale: {placement.scale.toFixed(2)}x
+        <input
+          type="range"
+          min="0.5"
+          max="2.5"
+          step="0.05"
+          value={placement.scale}
+          onChange={(event) =>
+            onChange({ ...placement, scale: Number(event.target.value) })
+          }
+          className="mt-2 w-full"
+        />
+      </label>
+    </div>
+  );
 }
 
 interface Artist {
@@ -53,6 +144,11 @@ export default function BrandsAdminPage() {
   const [newLogoName, setNewLogoName] = useState("");
   const [newLogoUrl, setNewLogoUrl] = useState("");
   const [newLogoPublicId, setNewLogoPublicId] = useState("");
+  const [newLogoPlacement, setNewLogoPlacement] = useState<LogoPlacement>({
+    posX: 0,
+    posY: 0,
+    scale: 1,
+  });
   const [showAddLogoModal, setShowAddLogoModal] = useState(false);
   const [editingLogo, setEditingLogo] = useState<BrandLogo | null>(null);
 
@@ -176,6 +272,7 @@ export default function BrandsAdminPage() {
           name: newLogoName.trim(),
           imageUrl: newLogoUrl.trim(),
           publicId: newLogoPublicId || null,
+          ...newLogoPlacement,
         }),
       });
 
@@ -183,6 +280,7 @@ export default function BrandsAdminPage() {
         setNewLogoName("");
         setNewLogoUrl("");
         setNewLogoPublicId("");
+        setNewLogoPlacement({ posX: 0, posY: 0, scale: 1 });
         setShowAddLogoModal(false);
         showToast("Brand logo added successfully");
         fetchLogos();
@@ -212,6 +310,9 @@ export default function BrandsAdminPage() {
           name: editingLogo.name.trim(),
           imageUrl: editingLogo.imageUrl.trim(),
           publicId: editingLogo.publicId,
+          posX: editingLogo.posX ?? 0,
+          posY: editingLogo.posY ?? 0,
+          scale: editingLogo.scale ?? 1,
         }),
       });
 
@@ -511,6 +612,7 @@ export default function BrandsAdminPage() {
                 setNewLogoName("");
                 setNewLogoUrl("");
                 setNewLogoPublicId("");
+                setNewLogoPlacement({ posX: 0, posY: 0, scale: 1 });
                 setShowAddLogoModal(true);
               }}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-white text-black text-sm font-semibold hover:bg-zinc-200 transition shrink-0"
@@ -877,6 +979,14 @@ export default function BrandsAdminPage() {
                 </div>
               )}
 
+              {newLogoUrl && (
+                <LogoPlacementEditor
+                  imageUrl={newLogoUrl}
+                  placement={newLogoPlacement}
+                  onChange={setNewLogoPlacement}
+                />
+              )}
+
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-white/10">
                 <button
                   type="button"
@@ -970,6 +1080,20 @@ export default function BrandsAdminPage() {
                     className="max-h-14 max-w-full object-contain filter brightness-0 invert"
                   />
                 </div>
+              )}
+
+              {editingLogo.imageUrl && (
+                <LogoPlacementEditor
+                  imageUrl={editingLogo.imageUrl}
+                  placement={{
+                    posX: editingLogo.posX ?? 0,
+                    posY: editingLogo.posY ?? 0,
+                    scale: editingLogo.scale ?? 1,
+                  }}
+                  onChange={(placement) =>
+                    setEditingLogo({ ...editingLogo, ...placement })
+                  }
+                />
               )}
 
               <div className="flex items-center justify-end gap-3 pt-3 border-t border-white/10">

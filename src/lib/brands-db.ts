@@ -49,6 +49,7 @@ export async function ensureBrandsTables() {
         "order" integer NOT NULL DEFAULT 0,
         pos_x real,
         pos_y real,
+        scale real NOT NULL DEFAULT 1,
         created_at timestamp DEFAULT now() NOT NULL,
         updated_at timestamp DEFAULT now() NOT NULL
       );
@@ -69,6 +70,7 @@ export async function ensureBrandsTables() {
     // Ensure columns exist on already created tables
     await sql`ALTER TABLE brand_logos ADD COLUMN IF NOT EXISTS pos_x real;`;
     await sql`ALTER TABLE brand_logos ADD COLUMN IF NOT EXISTS pos_y real;`;
+    await sql`ALTER TABLE brand_logos ADD COLUMN IF NOT EXISTS scale real NOT NULL DEFAULT 1;`;
     await sql`ALTER TABLE artists ADD COLUMN IF NOT EXISTS pos_x real;`;
     await sql`ALTER TABLE artists ADD COLUMN IF NOT EXISTS pos_y real;`;
 

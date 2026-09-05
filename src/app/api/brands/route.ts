@@ -29,6 +29,9 @@ export async function GET() {
             name: b.name,
             image: b.imageUrl,
             order: b.order,
+            posX: b.posX ?? 0,
+            posY: b.posY ?? 0,
+            scale: b.scale,
           }))
         : DEFAULT_BRAND_LOGOS.map((b, idx) => ({
             id: `default-brand-${idx}`,
@@ -59,7 +62,7 @@ export async function GET() {
         headers: {
           "Cache-Control": "public, s-maxage=60, stale-while-revalidate=300",
         },
-      }
+      },
     );
   } catch (error) {
     console.error("Failed to fetch public brands and artists:", error);

@@ -1,4 +1,12 @@
-import { pgTable, uuid, text, timestamp, integer, boolean, real } from "drizzle-orm/pg-core";
+import {
+  pgTable,
+  uuid,
+  text,
+  timestamp,
+  integer,
+  boolean,
+  real,
+} from "drizzle-orm/pg-core";
 
 export const users = pgTable("users", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -8,7 +16,6 @@ export const users = pgTable("users", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
-
 export const preloaderImages = pgTable("preloader_images", {
   id: uuid("id").defaultRandom().primaryKey(),
   url: text("url").notNull(),
@@ -16,7 +23,6 @@ export const preloaderImages = pgTable("preloader_images", {
   order: integer("order").notNull().default(0),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
-
 
 export const workCategories = pgTable("work_categories", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -72,6 +78,7 @@ export const brandLogos = pgTable("brand_logos", {
   order: integer("order").notNull().default(0),
   posX: real("pos_x"),
   posY: real("pos_y"),
+  scale: real("scale").notNull().default(1),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });

@@ -16,7 +16,8 @@ export async function PUT(
 
   await ensureBrandsTables();
   const { id } = await params;
-  const { name, imageUrl, publicId, order } = await req.json();
+  const { name, imageUrl, publicId, order, posX, posY, scale } =
+    await req.json();
 
   const existing = await db.query.brandLogos.findFirst({
     where: eq(brandLogos.id, id),
@@ -42,6 +43,9 @@ export async function PUT(
       publicId:
         publicId !== undefined ? publicId?.trim() || null : existing.publicId,
       order: typeof order === "number" ? order : existing.order,
+      posX: typeof posX === "number" ? posX : existing.posX,
+      posY: typeof posY === "number" ? posY : existing.posY,
+      scale: typeof scale === "number" ? scale : existing.scale,
       updatedAt: new Date(),
     })
     .where(eq(brandLogos.id, id))
