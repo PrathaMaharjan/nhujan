@@ -9,6 +9,7 @@ import {
 } from "@/lib/media";
 
 interface WorkCategory {
+  id: string;
   title: string;
   slug: string;
   subtext: string;
@@ -36,13 +37,14 @@ export default function WorkSection() {
   useEffect(() => {
     fetch("/api/work-categories")
       .then((res) => res.json())
-      .then((data: { defaultImage: string | null; categories: WorkCategory[] }) => {
+      .then((data: { defaultImage: string | null; categories: any[] }) => {
         if (data.defaultImage) setDefaultBgImage(data.defaultImage);
         if (Array.isArray(data.categories)) {
           setWorkCategories(
             data.categories
               .filter((c) => c.image) // only show categories that have an image set
               .map((c) => ({
+                id: c.slug,
                 title: c.title,
                 slug: `/work/${c.slug}`,
                 subtext: c.subtext
@@ -192,6 +194,9 @@ export default function WorkSection() {
     setIsHovered(true);
   };
 
+  const topRowCategories = workCategories.slice(0, 4);
+  const bottomRowCategories = workCategories.slice(4);
+
   return (
     <section
       ref={containerRef}
@@ -232,7 +237,7 @@ export default function WorkSection() {
 
           return (
             <div
-              key={cat.slug}
+              key={cat.id}
               className={`absolute inset-0 transition-all duration-[1800ms] ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden ${
                 isActive
                   ? "opacity-100 translate-x-0"
@@ -270,7 +275,7 @@ export default function WorkSection() {
       <div
         ref={hudFrameRef}
         className={`pointer-events-none absolute left-0 top-0 z-20 overflow-hidden rounded border border-white/20 transition-opacity duration-300 ease-out hidden md:block ${
-          isHovered ? "opacity-100" : "opacity-0"
+          isHovered && currentPos.current ? "opacity-100" : "opacity-0"
         }`}
       >
         <div
@@ -310,7 +315,7 @@ export default function WorkSection() {
 
             return (
               <div
-                key={`spotlight-${cat.slug}`}
+                key={`spotlight-${cat.id}`}
                 className={`absolute inset-0 h-full w-full transition-all duration-[1800ms] ease-[cubic-bezier(0.22,1,0.36,1)] overflow-hidden ${
                   isActive
                     ? "opacity-100 translate-x-0"
@@ -364,27 +369,136 @@ export default function WorkSection() {
         </div>
       </div>
 
-      <main className="relative z-30 mx-auto my-auto grid w-full max-w-7xl grid-cols-1 justify-items-center gap-5 text-slate-100 sm:gap-6 md:gap-8 lg:grid-cols-4">
-        {workCategories.map((item, index) => (
-          <Link
-            key={item.slug}
-            href={item.slug}
-            onMouseEnter={() => handleCategoryHover(index)}
-            onFocus={() => handleCategoryHover(index)}
-            onTouchStart={() => handleCategoryHover(index)}
-            className="flex w-full min-w-0 max-w-sm flex-col items-center py-2 text-center sm:py-2.5 lg:max-w-[18rem] lg:items-start lg:py-4 lg:text-left lg:[&:nth-child(n+5)]:col-span-2"
-          >
-            <h2
-              className="mb-1.5 w-full text-2xl font-normal tracking-tight text-white drop-shadow-lg sm:mb-2 sm:text-3xl md:text-4xl lg:mb-3 lg:min-h-[2.1em] lg:text-[clamp(1.25rem,2.55vw,2.25rem)] lg:leading-[1.05]"
-              style={{ fontFamily: '"Helvetica Neue", Helvetica, Arial, sans-serif' }}
-            >
-              {item.title}
-            </h2>
-            <p className="max-w-xs whitespace-pre-line text-[9px] font-semibold leading-relaxed tracking-widest text-slate-300 sm:max-w-sm sm:text-[10px] lg:min-h-10">
-              {item.subtext}
-            </p>
-          </Link>
-        ))}
+      {/* Categories Layout Container */}
+      <main className="relative z-30 flex w-full max-w-7xl mx-auto flex-col gap-6 sm:gap-8 my-auto text-slate-100">
+        {/* MOBILE & TABLET (< lg): Centered Vertical Stack */}
+        <div className="flex flex-col items-center justify-center text-center w-full gap-5 sm:gap-6 md:gap-8 lg:hidden py-4">
+          {workCategories.map((item, index) => {
+            const isSelected = activeIdx === index;
+
+            return (
+              <Link
+                key={item.id}
+                href={item.slug}
+                onMouseEnter={() => handleCategoryHover(index)}
+                onTouchStart={() => handleCategoryHover(index)}
+                className="group flex flex-col items-center text-center py-2 sm:py-2.5 transition-transform duration-300"
+              >
+                <h2
+                  className={`m-0 mb-1.5 sm:mb-2 p-0 text-center tracking-tight text-white drop-shadow-lg transition-all duration-500 ease-out ${
+                    isSelected
+                      ? "font-normal text-2xl sm:text-3xl md:text-4xl opacity-100"
+                      : "font-extralight text-xl sm:text-2xl md:text-3xl opacity-40 hover:opacity-75 sm:opacity-50"
+                  }`}
+                  style={{
+                    fontFamily:
+                      '"Helvetica Neue", Helvetica, Arial, sans-serif',
+                  }}
+                >
+                  {item.title}
+                </h2>
+
+                <p
+                  className={`m-0 p-0 text-center max-w-xs sm:max-w-sm whitespace-pre-line text-[9px] sm:text-[10px] font-semibold tracking-widest leading-relaxed text-slate-300 transition-all duration-500 ${
+                    isSelected
+                      ? "opacity-100 translate-y-0"
+                      : "opacity-0 translate-y-2 pointer-events-none"
+                  }`}
+                >
+                  {item.subtext}
+                </p>
+              </Link>
+            );
+          })}
+        </div>
+
+        {/* DESKTOP (≥ lg): Horizontal Rows with Spotlight */}
+        <div className="hidden lg:flex lg:flex-col lg:gap-8 lg:w-full">
+          {/* Top Row / Main Grid for Categories */}
+          <div className="grid w-full grid-cols-4 items-start justify-items-center gap-8">
+            {topRowCategories.map((item, index) => {
+              const isSelected = activeIdx === index;
+
+              return (
+                <Link
+                  key={item.id}
+                  href={item.slug}
+                  onMouseEnter={() => handleCategoryHover(index)}
+                  onTouchStart={() => handleCategoryHover(index)}
+                  className="group mx-auto flex w-full max-w-[18rem] min-w-0 flex-col items-start overflow-visible py-4 text-left transition-colors duration-300"
+                >
+                  <h2
+                    className={`m-0 mb-3 min-h-[3.75rem] w-full origin-left break-words p-0 text-left text-4xl leading-[1.05] tracking-tight text-white drop-shadow-lg transition-all duration-500 ease-out ${
+                      isSelected
+                        ? "z-10 scale-110 font-normal opacity-100"
+                        : "font-extralight opacity-40 hover:scale-105 hover:opacity-75"
+                    }`}
+                    style={{
+                      fontFamily:
+                        '"Helvetica Neue", Helvetica, Arial, sans-serif',
+                    }}
+                  >
+                    {item.title}
+                  </h2>
+
+                  <p
+                    className={`m-0 min-h-[2.5rem] w-full whitespace-pre-line p-0 text-left text-[10px] font-semibold tracking-widest leading-relaxed text-slate-300 transition-all duration-500 ${
+                      isSelected
+                        ? "opacity-100 translate-y-0"
+                        : "opacity-0 translate-y-2 pointer-events-none"
+                    }`}
+                  >
+                    {item.subtext}
+                  </p>
+                </Link>
+              );
+            })}
+          </div>
+
+          {/* Bottom Row: Additional Items (5+) */}
+          {bottomRowCategories.length > 0 && (
+            <div className="grid w-full grid-cols-2 items-start justify-items-center gap-16">
+              {bottomRowCategories.map((item, idx) => {
+                const globalIdx = idx + 4;
+                const isSelected = activeIdx === globalIdx;
+
+                return (
+                  <Link
+                    key={item.id}
+                    href={item.slug}
+                    onMouseEnter={() => handleCategoryHover(globalIdx)}
+                    onTouchStart={() => handleCategoryHover(globalIdx)}
+                    className="group mx-auto flex w-full max-w-[18rem] min-w-0 flex-col items-start overflow-visible py-4 text-left transition-colors duration-300"
+                  >
+                    <h2
+                      className={`m-0 mb-3 min-h-[3.75rem] w-full origin-left break-words p-0 text-left text-4xl leading-[1.05] tracking-tight text-white drop-shadow-lg transition-all duration-500 ease-out ${
+                        isSelected
+                          ? "z-10 scale-110 font-normal opacity-100"
+                          : "font-extralight opacity-40 hover:scale-105 hover:opacity-75"
+                      }`}
+                      style={{
+                        fontFamily:
+                          '"Helvetica Neue", Helvetica, Arial, sans-serif',
+                      }}
+                    >
+                      {item.title}
+                    </h2>
+
+                    <p
+                      className={`m-0 min-h-[2.5rem] w-full whitespace-pre-line p-0 text-left text-[10px] font-semibold tracking-widest leading-relaxed text-slate-300 transition-all duration-500 ${
+                        isSelected
+                          ? "opacity-100 translate-y-0"
+                          : "opacity-0 translate-y-2 pointer-events-none"
+                      }`}
+                    >
+                      {item.subtext}
+                    </p>
+                  </Link>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </main>
     </section>
   );
