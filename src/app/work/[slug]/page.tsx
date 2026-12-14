@@ -1,12 +1,14 @@
 "use client";
 
-import React, {
-  useState,
-  useRef,
-  useEffect,
-  useCallback,
-  useMemo,
-} from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
+import {
+  motion,
+  type MotionValue,
+  useMotionValue,
+  useMotionValueEvent,
+  useSpring,
+  useTransform,
+} from "framer-motion";
 import Link from "next/link";
 import Image from "next/image";
 import { useParams } from "next/navigation";
@@ -27,8 +29,88 @@ interface Project {
   gif?: string;
 }
 
-const SIDEBAR_COPIES = 5;
-const TRANSITION_MS = 700;
+function projectIndex(index: number, count: number) {
+  return ((index % count) + count) % count;
+}
+
+// Keep the same DOM nodes as they cross the first/last project boundary.
+// Each item's own height defines its stride, including the thumbnail gap.
+function LoopItem({
+  index,
+  position,
+  className,
+  children,
+}: {
+  index: number;
+  position: MotionValue<number>;
+  className: string;
+  children: React.ReactNode;
+}) {
+  const y = useTransform(position, (value) => `${(index - value) * 100 - 50}%`);
+  return (
+    <motion.div
+      className={`absolute top-1/2 w-full ${className}`}
+      style={{ y }}
+    >
+      {children}
+    </motion.div>
+  );
+}
+
+function ProjectMedia({ project, active }: { project: Project; active: boolean }) {
+  const media = project.gif || project.thumbnail;
+  const video = isVideoUrl(media);
+  const still = video ? project.thumbnail : media;
+  const videoRef = useRef<HTMLVideoElement>(null);
+
+  // Skip video downloads for projects passing through during a fast scroll.
+  useEffect(() => {
+    const player = videoRef.current;
+    if (!active || !player) return;
+
+    const timer = window.setTimeout(() => {
+      player.src = getOptimizedVideoUrl(media, { width: 1280 });
+      player.play().catch(() => {});
+    }, 100);
+    return () => {
+      window.clearTimeout(timer);
+      player.pause();
+      player.removeAttribute("src");
+      player.load();
+    };
+  }, [active, media]);
+
+  return (
+    <div className="relative h-full w-full overflow-hidden rounded-sm bg-zinc-900 shadow-2xl">
+      {still && !isVideoUrl(still) && (
+        <Image
+          src={getOptimizedImageUrl(still, { width: 1200, quality: 80 })}
+          alt={project.title}
+          fill
+          sizes="(max-width: 768px) 95vw, 768px"
+          loading="eager"
+          className="pointer-events-none object-cover"
+          draggable={false}
+        />
+      )}
+      {video && active && (
+        <video
+          ref={videoRef}
+          loop
+          muted
+          playsInline
+          onPlaying={(event) => { event.currentTarget.style.opacity = "1"; }}
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover opacity-0 transition-opacity"
+        />
+      )}
+      {!media && (
+        <div className="absolute inset-0 flex items-center justify-center text-xs uppercase tracking-widest text-zinc-600">
+          No Media
+        </div>
+      )}
+    </div>
+  );
+}
 
 function wrapTitle(title: string, maxCharacters = 18) {
   const words = title.trim().split(/\s+/);
@@ -53,19 +135,10 @@ export default function WorkCategoryPage() {
   const params = useParams<{ slug: string }>();
   const slug = params.slug;
 
-  const [mounted, setMounted] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [categoryTitle, setCategoryTitle] = useState<string>("");
   const [loading, setLoading] = useState(true);
-  const hasPositionedRef = useRef(false);
-
-  const [trackIndex, setTrackIndex] = useState(1);
-  const [transitionEnabled, setTransitionEnabled] = useState(true);
-  const [sidebarPos, setSidebarPos] = useState(0);
-
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const N = projects.length;
 
   useEffect(() => {
     if (!slug) return;
@@ -82,11 +155,6 @@ export default function WorkCategoryPage() {
       .then((data: Project[]) => {
         if (Array.isArray(data)) {
           setProjects(data);
-          if (data.length > 0) {
-            const initialPos = Math.floor(SIDEBAR_COPIES / 2) * data.length;
-            setSidebarPos(initialPos);
-            lastTickItemRef.current = initialPos;
-          }
         }
         setLoading(false);
       })
@@ -95,50 +163,12 @@ export default function WorkCategoryPage() {
       });
   }, [slug]);
 
-  const sidebarRef = useRef<HTMLDivElement>(null);
-  const isProgrammaticScrollRef = useRef(false);
-  const isInitialMountRef = useRef(true);
-  const programmaticTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(
-    null,
-  );
-  const sidebarDebounceTimeoutRef = useRef<ReturnType<
-    typeof setTimeout
-  > | null>(null);
-  const lastScrollTimeRef = useRef<number>(0);
-
-  const N = projects.length;
-
-  const EXTENDED_PROJECTS = useMemo(() => {
-    if (N === 0) return [];
-    return [projects[N - 1], ...projects, projects[0]];
-  }, [projects, N]);
-
-  const INFINITE_SIDEBAR_PROJECTS = useMemo(() => {
-    if (N === 0) return [];
-    return Array.from({ length: SIDEBAR_COPIES }, () => projects).flat();
-  }, [projects, N]);
-
-  const SIDEBAR_MIDDLE_START = useMemo(
-    () => Math.floor(SIDEBAR_COPIES / 2) * N,
-    [N],
-  );
-
-  const selectedIndex = N === 0 ? 0 : (((trackIndex - 1) % N) + N) % N;
-  const activeProject = projects[selectedIndex];
-  const activePreview = activeProject?.gif || activeProject?.thumbnail;
-
   /*
    * --------------------------------------------------------
    * SCROLL TICK SOUND (synthesized — no audio file needed)
    * --------------------------------------------------------
    */
   const audioCtxRef = useRef<AudioContext | null>(null);
-  const lastTickItemRef = useRef<number>(0);
-  const tickRafRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    lastTickItemRef.current = SIDEBAR_MIDDLE_START;
-  }, [SIDEBAR_MIDDLE_START]);
 
   const getAudioCtx = useCallback(() => {
     if (!audioCtxRef.current) {
@@ -183,10 +213,7 @@ export default function WorkCategoryPage() {
         };
 
         if (ctx.state === "suspended") {
-          ctx
-            .resume()
-            .then(fire)
-            .catch(() => {});
+          return;
         } else {
           fire();
         }
@@ -199,6 +226,7 @@ export default function WorkCategoryPage() {
 
   useEffect(() => {
     const unlock = () => {
+      if (!window.AudioContext) return;
       const ctx = getAudioCtx();
       if (ctx.state === "suspended") {
         ctx.resume().catch(() => {});
@@ -213,268 +241,131 @@ export default function WorkCategoryPage() {
       window.removeEventListener("keydown", unlock);
       window.removeEventListener("wheel", unlock);
       window.removeEventListener("touchstart", unlock);
+      audioCtxRef.current?.close().catch(() => {});
+      audioCtxRef.current = null;
     };
   }, [getAudioCtx]);
 
-  /*
-   * --------------------------------------------------------
-   * GO TO NEXT / PREVIOUS
-   * --------------------------------------------------------
-   */
-  const goTo = useCallback(
-    (direction: 1 | -1) => {
-      if (N === 0) return;
-      const now = Date.now();
-      if (now - lastScrollTimeRef.current < TRANSITION_MS + 50) return;
-      lastScrollTimeRef.current = now;
+  // The target and the displayed position are in project units. Only wrap
+  // the data lookup, so scrolling never needs to jump or reset a DOM track.
+  const target = useMotionValue(0);
+  const position = useSpring(target, { stiffness: 520, damping: 45 });
+  const [center, setCenter] = useState(0);
+  const lastCenter = useRef(0);
+  const snapTimer = useRef<number | undefined>(undefined);
+  const sidebarRef = useRef<HTMLDivElement>(null);
+  const rowHeight = useRef(110);
+  const [radius, setRadius] = useState(6);
 
-      playTick(1);
-      setTransitionEnabled(true);
-      setTrackIndex((prev) => prev + direction);
-      setSidebarPos((prev) => prev + direction);
-    },
-    [playTick, N],
-  );
+  useMotionValueEvent(position, "change", (value) => {
+    const next = Math.round(value);
+    if (next === lastCenter.current) return;
+    lastCenter.current = next;
+    setCenter(next);
+    playTick();
+  });
 
-  /*
-   * --------------------------------------------------------
-   * MAIN TRACK LOOP (infinite clone jump)
-   * --------------------------------------------------------
-   */
-  const handleTransitionEnd = () => {
-    if (N === 0) return;
-    if (trackIndex === 0) {
-      setTransitionEnabled(false);
-      setTrackIndex(N);
-    } else if (trackIndex === N + 1) {
-      setTransitionEnabled(false);
-      setTrackIndex(1);
-    }
-  };
-
-  /*
-   * --------------------------------------------------------
-   * MOUSE WHEEL — main window only
-   * --------------------------------------------------------
-   */
   useEffect(() => {
-    const handleWheel = (e: WheelEvent) => {
-      if (
-        sidebarRef.current &&
-        e.target instanceof Node &&
-        sidebarRef.current.contains(e.target)
-      ) {
-        return;
-      }
+    const sidebar = sidebarRef.current;
+    if (!sidebar) return;
+    const observer = new ResizeObserver(() => {
+      const height = sidebar.firstElementChild?.getBoundingClientRect().height;
+      if (!height) return;
+      rowHeight.current = height;
+      setRadius(Math.ceil(sidebar.clientHeight / (2 * height)) + 2);
+    });
+    observer.observe(sidebar);
+    return () => observer.disconnect();
+  }, [N]);
 
-      e.preventDefault();
+  const select = useCallback((index: number) => {
+    if (N < 2) return;
+    window.clearTimeout(snapTimer.current);
+    target.set(index);
+  }, [N, target]);
 
-      const threshold = 40;
-      if (Math.abs(e.deltaY) < threshold) return;
+  const goTo = useCallback((direction: 1 | -1) => {
+    select(Math.round(target.get()) + direction);
+  }, [select, target]);
 
-      goTo(e.deltaY > 0 ? 1 : -1);
+  useEffect(() => {
+    if (N < 2) return;
+    const handleWheel = (event: WheelEvent) => {
+      if (event.ctrlKey || !event.deltaY) return;
+      event.preventDefault();
+
+      // Trackpads emit many small deltas. Preserve them and only round once
+      // the gesture ends. A standard mouse notch advances about one project.
+      const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 1 / 3
+        : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? 1 : 1 / rowHeight.current;
+      const delta = Math.max(-2, Math.min(2, event.deltaY * unit));
+      target.set(target.get() + delta);
+      window.clearTimeout(snapTimer.current);
+      snapTimer.current = window.setTimeout(() => {
+        target.set(Math.round(target.get()));
+      }, 90);
+    };
+
+    const handleKey = (event: KeyboardEvent) => {
+      if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+      event.preventDefault();
+      goTo(event.key === "ArrowDown" ? 1 : -1);
     };
 
     window.addEventListener("wheel", handleWheel, { passive: false });
-    return () => window.removeEventListener("wheel", handleWheel);
-  }, [goTo]);
-
-  /*
-   * --------------------------------------------------------
-   * KEYBOARD
-   * --------------------------------------------------------
-   */
-  useEffect(() => {
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === "ArrowDown") goTo(1);
-      if (e.key === "ArrowUp") goTo(-1);
-    };
     window.addEventListener("keydown", handleKey);
-    return () => window.removeEventListener("keydown", handleKey);
-  }, [goTo]);
+    return () => {
+      window.removeEventListener("wheel", handleWheel);
+      window.removeEventListener("keydown", handleKey);
+      window.clearTimeout(snapTimer.current);
+    };
+  }, [N, goTo, target]);
 
-  /*
-   * --------------------------------------------------------
-   * AUTO-SCROLL SIDEBAR when main track changes or on mount
-   * --------------------------------------------------------
-   */
-  const scrollToActive = useCallback(
-    (smooth = true) => {
-      const container = sidebarRef.current;
-      if (!container || N === 0) return;
+  const selectedIndex = N ? projectIndex(center, N) : 0;
+  const activeProject = projects[selectedIndex];
 
-      const element = container.children[sidebarPos] as HTMLElement | undefined;
-      if (!element) return;
+  const touch = useRef<{
+    y: number;
+    time: number;
+    start: number;
+    onSidebar: boolean;
+  } | null>(null);
 
-      const targetScrollTop =
-        element.offsetTop +
-        element.offsetHeight / 2 -
-        container.clientHeight / 2;
-
-      if (Math.abs(container.scrollTop - targetScrollTop) < 1) return;
-
-      isProgrammaticScrollRef.current = true;
-      if (smooth) {
-        container.scrollTo({ top: targetScrollTop, behavior: "smooth" });
-      } else {
-        container.scrollTop = targetScrollTop;
-      }
-
-      if (programmaticTimeoutRef.current)
-        clearTimeout(programmaticTimeoutRef.current);
-      programmaticTimeoutRef.current = setTimeout(
-        () => {
-          isProgrammaticScrollRef.current = false;
-        },
-        smooth ? TRANSITION_MS : 50,
-      );
-    },
-    [sidebarPos, N],
-  );
-
-  useEffect(() => {
-    if (N === 0) return;
-
-    if (isInitialMountRef.current) {
-      isInitialMountRef.current = false;
-      scrollToActive(false);
-      const rId = requestAnimationFrame(() => scrollToActive(false));
-      const t1 = setTimeout(() => scrollToActive(false), 50);
-      const t2 = setTimeout(() => scrollToActive(false), 200);
-      const t3 = setTimeout(() => scrollToActive(false), 1000);
-
-      return () => {
-        cancelAnimationFrame(rId);
-        clearTimeout(t1);
-        clearTimeout(t2);
-        clearTimeout(t3);
-      };
-    } else {
-      scrollToActive(true);
-    }
-  }, [sidebarPos, N, scrollToActive]);
-
-  /*
-   * --------------------------------------------------------
-   * SIDEBAR SCROLL — debounced snap-to-closest + tick sound
-   * --------------------------------------------------------
-   */
-  const handleSidebarScroll = () => {
-    const container = sidebarRef.current;
-    if (!container || N === 0) return;
-
-    const { scrollTop, scrollHeight, clientHeight } = container;
-    const singleSetHeight = scrollHeight / SIDEBAR_COPIES;
-    const threshold = singleSetHeight * 1.5;
-
-    if (!isProgrammaticScrollRef.current) {
-      if (tickRafRef.current) cancelAnimationFrame(tickRafRef.current);
-      tickRafRef.current = requestAnimationFrame(() => {
-        const itemStep = singleSetHeight / N;
-        const currentItem = Math.round(scrollTop / itemStep);
-        if (currentItem !== lastTickItemRef.current) {
-          const delta = Math.abs(currentItem - lastTickItemRef.current);
-          lastTickItemRef.current = currentItem;
-          playTick(Math.min(1.5, 0.6 + delta * 0.15));
-        }
-      });
-    }
-
-    if (scrollTop < threshold) {
-      isProgrammaticScrollRef.current = true;
-      container.scrollTop += singleSetHeight * 2;
-      if (programmaticTimeoutRef.current)
-        clearTimeout(programmaticTimeoutRef.current);
-      programmaticTimeoutRef.current = setTimeout(() => {
-        isProgrammaticScrollRef.current = false;
-      }, 50);
+  const handleTouchStart = (event: React.TouchEvent) => {
+    if (N < 2 || event.touches.length !== 1) {
+      if (touch.current?.onSidebar) select(Math.round(target.get()));
+      touch.current = null;
       return;
-    } else if (scrollTop + clientHeight > scrollHeight - threshold) {
-      isProgrammaticScrollRef.current = true;
-      container.scrollTop -= singleSetHeight * 2;
-      if (programmaticTimeoutRef.current)
-        clearTimeout(programmaticTimeoutRef.current);
-      programmaticTimeoutRef.current = setTimeout(() => {
-        isProgrammaticScrollRef.current = false;
-      }, 50);
+    }
+    touch.current = {
+      y: event.touches[0].clientY,
+      time: event.timeStamp,
+      start: position.get(),
+      onSidebar: sidebarRef.current?.contains(event.target as Node) ?? false,
+    };
+  };
+
+  const handleTouchMove = (event: React.TouchEvent) => {
+    const gesture = touch.current;
+    if (!gesture?.onSidebar) return;
+    const distance = gesture.y - event.touches[0].clientY;
+    select(gesture.start + distance / rowHeight.current);
+  };
+
+  const handleTouchEnd = (event: React.TouchEvent) => {
+    const gesture = touch.current;
+    touch.current = null;
+    if (!gesture) return;
+
+    if (gesture.onSidebar) {
+      select(Math.round(target.get()));
       return;
     }
 
-    if (isProgrammaticScrollRef.current) return;
-
-    if (sidebarDebounceTimeoutRef.current)
-      clearTimeout(sidebarDebounceTimeoutRef.current);
-
-    sidebarDebounceTimeoutRef.current = setTimeout(() => {
-      const containerCenter =
-        container.getBoundingClientRect().top + clientHeight / 2;
-      let closestIndex = sidebarPos;
-      let minDistance = Infinity;
-
-      Array.from(container.children).forEach((child) => {
-        const rect = child.getBoundingClientRect();
-        const childCenter = rect.top + rect.height / 2;
-        const distance = Math.abs(containerCenter - childCenter);
-
-        if (distance < minDistance) {
-          minDistance = distance;
-          closestIndex = Number(child.getAttribute("data-index"));
-        }
-      });
-
-      if (!Number.isNaN(closestIndex) && closestIndex !== sidebarPos) {
-        const realIndex = closestIndex % N;
-        setSidebarPos(closestIndex);
-        setTransitionEnabled(true);
-        setTrackIndex(realIndex + 1);
-      }
-    }, 180);
-  };
-
-  /*
-   * --------------------------------------------------------
-   * SIDEBAR THUMBNAIL CLICK
-   * --------------------------------------------------------
-   */
-  const handleThumbnailClick = (clickedAbsIndex: number, realIndex: number) => {
-    if (N === 0) return;
-    const now = Date.now();
-    if (now - lastScrollTimeRef.current < TRANSITION_MS + 50) return;
-    lastScrollTimeRef.current = now;
-
-    playTick(1);
-    setTransitionEnabled(true);
-    setTrackIndex(realIndex + 1);
-    setSidebarPos(clickedAbsIndex);
-  };
-
-  /*
-   * --------------------------------------------------------
-   * TOUCH SWIPE SUPPORT FOR MOBILE & TABLETS
-   * --------------------------------------------------------
-   */
-  const touchStartY = useRef<number | null>(null);
-  const touchStartTime = useRef<number>(0);
-
-  const handleTouchStart = (e: React.TouchEvent) => {
-    touchStartY.current = e.touches[0].clientY;
-    touchStartTime.current = Date.now();
-  };
-
-  const handleTouchEnd = (e: React.TouchEvent) => {
-    if (touchStartY.current === null) return;
-    const endY = e.changedTouches[0].clientY;
-    const diffY = touchStartY.current - endY;
-    const diffTime = Date.now() - touchStartTime.current;
-
-    if (Math.abs(diffY) > 40 && diffTime < 600) {
-      if (diffY > 0) {
-        goTo(1);
-      } else {
-        goTo(-1);
-      }
+    const distance = gesture.y - event.changedTouches[0].clientY;
+    if (Math.abs(distance) > 40 && event.timeStamp - gesture.time < 600) {
+      goTo(distance > 0 ? 1 : -1);
     }
-    touchStartY.current = null;
   };
 
   if (loading) {
@@ -496,132 +387,52 @@ export default function WorkCategoryPage() {
   return (
     <main
       onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
-      className="relative h-screen h-[100dvh] w-full overflow-hidden bg-black text-white select-none"
+      onTouchCancel={() => {
+        touch.current = null;
+        select(Math.round(target.get()));
+      }}
+      className="relative h-screen h-[100dvh] w-full touch-pan-x touch-pinch-zoom overflow-hidden bg-black text-white select-none"
     >
-      {/* Current project preview as a blurred frosted background */}
-      <div className="absolute inset-0 z-0 overflow-hidden pointer-events-none">
-        {activePreview && isVideoUrl(activePreview) ? (
-          <video
-            key={activePreview}
-            src={getOptimizedVideoUrl(activePreview, { width: 1280 })}
-            autoPlay
-            loop
-            muted
-            playsInline
-            preload="auto"
-            className="absolute inset-0 h-full w-full scale-110 object-cover blur-[22px] brightness-[0.5] contrast-[1.15] opacity-55 transform-gpu sm:blur-[28px]"
-          />
-        ) : activePreview ? (
+      {/* Reuse the thumbnail behind the preview instead of decoding a second video. */}
+      {activeProject.thumbnail && !isVideoUrl(activeProject.thumbnail) && (
+        <div className="pointer-events-none absolute inset-0 overflow-hidden">
           <Image
-            key={activePreview}
-            src={getOptimizedImageUrl(activePreview, {
-              width: 1600,
-              quality: 80,
-            })}
+            src={getOptimizedImageUrl(activeProject.thumbnail, { width: 250, quality: 75 })}
             alt=""
             fill
-            sizes="100vw"
-            priority
-            className="absolute inset-0 h-full w-full scale-110 object-cover blur-[22px] brightness-[0.5] contrast-[1.15] opacity-55 transform-gpu sm:blur-[28px]"
+            sizes="144px"
+            loading="eager"
+            className="scale-110 object-cover opacity-10 blur-[28px]"
           />
-        ) : null}
-        <div className="absolute inset-0 bg-black/60 backdrop-blur-[16px]" />
-      </div>
+        </div>
+      )}
 
-      {/* ==================================================
-          MAIN CENTER TRACK — GIFs play directly, no video layer
-          ================================================== */}
-      <div className="absolute inset-0 flex justify-center items-center pointer-events-none z-10 overflow-hidden">
-        <div
-          className={`w-full max-w-xl md:max-w-3xl h-screen h-[100dvh] flex flex-col items-center origin-center relative overflow-hidden ${
-            mounted ? "animate-slit-open" : "opacity-0"
-          }`}
-        >
-          <div
-            className="w-full h-screen h-[100dvh] flex flex-col items-center"
-            onTransitionEnd={handleTransitionEnd}
-            style={{
-              transform: `translateY(-${trackIndex * 100}vh)`,
-              transition: transitionEnabled
-                ? `transform ${TRANSITION_MS}ms cubic-bezier(0.76, 0, 0.24, 1)`
-                : "none",
-              willChange: "transform",
-            }}
-          >
-            {EXTENDED_PROJECTS.map((project, idx) => (
-              <div
-                key={`main-track-${project.id}-${idx}`}
-                className="w-full h-screen h-[100dvh] flex-shrink-0 flex items-center justify-center p-4 sm:p-6 md:p-4"
+      <div className="pointer-events-none absolute inset-0 z-10 flex justify-center overflow-hidden">
+        <div className="animate-slit-open relative h-full w-full max-w-xl overflow-hidden md:max-w-3xl">
+          {(N === 1 ? [0] : [-1, 0, 1]).map((offset) => {
+            const index = center + offset;
+            const project = projects[projectIndex(index, N)];
+            return (
+              <LoopItem
+                key={index}
+                index={index}
+                position={position}
+                className="flex h-full items-center justify-center p-4 sm:p-6 md:p-4"
               >
                 <Link
                   href={`/work/${slug}/${project.slug || slugify(project.title) || project.id}`}
-                  className="
-                    relative
-                    w-full
-                    max-w-[92vw]
-                    sm:max-w-lg
-                    md:max-w-full
-                    aspect-[16/10]
-                    pointer-events-auto
-                    group
-                    block
-                    cursor-pointer
-                  "
+                  aria-label={project.title}
+                  tabIndex={offset === 0 ? 0 : -1}
+                  prefetch={false}
+                  className="pointer-events-auto block aspect-[16/10] w-full max-w-[92vw] cursor-pointer sm:max-w-lg md:max-w-full"
                 >
-                  <div className="relative w-full h-full overflow-hidden rounded-sm shadow-2xl transform-gpu backface-hidden will-change-transform">
-                    {(() => {
-                      const mediaUrl = project.gif || project.thumbnail;
-                      const isNearActive = Math.abs(idx - trackIndex) <= 1;
-                      if (!mediaUrl) {
-                        return (
-                          <div className="absolute inset-0 w-full h-full bg-zinc-900 flex items-center justify-center text-zinc-600 text-xs tracking-widest uppercase">
-                            No Media
-                          </div>
-                        );
-                      }
-                      return isVideoUrl(mediaUrl) ? (
-                        <video
-                          src={getOptimizedVideoUrl(mediaUrl, { width: 1280 })}
-                          autoPlay
-                          loop
-                          muted
-                          playsInline
-                          preload={isNearActive ? "auto" : "none"}
-                          className="
-                            absolute
-                            inset-0
-                            w-full
-                            h-full
-                            object-cover
-                            pointer-events-none
-                            transform-gpu
-                          "
-                        />
-                      ) : (
-                        <Image
-                          src={getOptimizedImageUrl(mediaUrl, {
-                            width: 1200,
-                            quality: 80,
-                          })}
-                          alt={project.title}
-                          fill
-                          sizes="(max-width: 768px) 95vw, 65vw"
-                          priority={isNearActive}
-                          className="
-                            object-cover
-                            pointer-events-none
-                            transform-gpu
-                          "
-                          draggable={false}
-                        />
-                      );
-                    })()}
-                  </div>
+                  <ProjectMedia project={project} active={offset === 0} />
                 </Link>
-              </div>
-            ))}
-          </div>
+              </LoopItem>
+            );
+          })}
         </div>
       </div>
 
@@ -634,7 +445,7 @@ export default function WorkCategoryPage() {
           <div className="max-w-[70%]">
             <div
               key={`mobile-title-${activeProject.id}`}
-              className="animate-title-in"
+              className="motion-safe:animate-[titleIn_250ms_ease-out]"
             >
               <MeshText
                 text={activeProject.title}
@@ -657,7 +468,7 @@ export default function WorkCategoryPage() {
             </div>
             <p
               key={`mobile-sub-${activeProject.id}`}
-              className="mt-1 text-[9px] font-mono tracking-[0.2em] text-zinc-400 uppercase animate-subtitle-in"
+              className="mt-1 text-[9px] font-mono tracking-[0.2em] text-zinc-400 uppercase motion-safe:animate-[subtitleIn_250ms_ease-out]"
             >
               {activeProject.category}
             </p>
@@ -677,7 +488,7 @@ export default function WorkCategoryPage() {
         </div>
 
         {/* Bottom Touch Navigation Controls */}
-        <div className="flex items-center justify-between pointer-events-auto animate-signal-ui">
+        <div className="flex items-center justify-between pointer-events-auto animate-signal-ui" hidden={N === 1}>
           <button
             type="button"
             onClick={() => goTo(-1)}
@@ -714,7 +525,7 @@ export default function WorkCategoryPage() {
           <div />
 
           <div className="w-full max-w-xs md:max-w-sm">
-            <div key={activeProject.id} className="animate-title-in space-y-0">
+            <div key={activeProject.id} className="motion-safe:animate-[titleIn_250ms_ease-out] space-y-0">
               {wrapTitle(activeProject.title).map((line, index) => (
                 <MeshText
                   key={`${activeProject.id}-title-line-${index}`}
@@ -747,7 +558,7 @@ export default function WorkCategoryPage() {
                 tracking-[0.25em]
                 text-zinc-500
                 uppercase
-                animate-subtitle-in
+                motion-safe:animate-[subtitleIn_250ms_ease-out]
               "
             >
               {activeProject.category}
@@ -776,149 +587,64 @@ export default function WorkCategoryPage() {
 
           <div
             ref={sidebarRef}
-            onScroll={handleSidebarScroll}
-            onWheel={(e) => e.stopPropagation()}
-            className="
-              relative
-              h-[80vh]
-              w-32 md:w-36
-              flex
-              flex-col
-              items-center
-              gap-5
-              overflow-y-auto
-              no-scrollbar
-              py-32
-              snap-y
-              snap-mandatory
-              overscroll-contain
-            "
+            role="group"
+            aria-label="Project thumbnails"
+            className="relative h-[80vh] w-36 overflow-clip"
           >
-            {INFINITE_SIDEBAR_PROJECTS.map((project, idx) => {
-              const realIndex = idx % N;
-              const isSelected = idx === sidebarPos;
+            {Array.from({ length: N === 1 ? 1 : 2 * radius + 1 }, (_, slot) => {
+              const index = N === 1 ? 0 : center + slot - radius;
+              const project = projects[projectIndex(index, N)];
+              const isSelected = index === center;
 
               return (
-                <button
-                  key={`sidebar-item-${idx}`}
-                  type="button"
-                  data-index={idx}
-                  onClick={() => handleThumbnailClick(idx, realIndex)}
-                  className={`
-                    relative
-                    w-full
-                    aspect-[16/10]
-                    flex-shrink-0
-                    rounded-sm
-                    overflow-hidden
-                    snap-center
-                    transition-all
-                    duration-500
-                    ease-out
-                    cursor-pointer
-                    outline-none
-                    border-none
-                    ${
-                      isSelected
-                        ? "opacity-100 scale-135 z-10 shadow-[0_10px_30px_rgba(0,0,0,0.9)]"
-                        : "opacity-35 scale-90 hover:opacity-75 hover:scale-95 grayscale-[30%]"
-                    }
-                  `}
+                <LoopItem
+                  key={index}
+                  index={index}
+                  position={position}
+                  className={isSelected ? "z-10 py-2.5" : "py-2.5"}
                 >
-                  {isVideoUrl(project.thumbnail) ? (
-                    <video
-                      src={getOptimizedVideoUrl(project.thumbnail, {
-                        width: 320,
-                      })}
-                      autoPlay={isSelected}
-                      loop
-                      muted
-                      playsInline
-                      preload={isSelected ? "auto" : "none"}
-                      className="
-                        w-full
-                        h-full
-                        object-cover
-                        pointer-events-none
-                      "
-                    />
-                  ) : project.thumbnail ? (
-                    <Image
-                      src={getOptimizedImageUrl(project.thumbnail, {
-                        width: 250,
-                        quality: 75,
-                      })}
-                      alt={project.title}
-                      fill
-                      sizes="120px"
-                      loading="lazy"
-                      className="
-                        object-cover
-                        pointer-events-none
-                      "
-                      draggable={false}
-                    />
-                  ) : (
-                    <div className="w-full h-full bg-zinc-900 flex items-center justify-center text-zinc-600 text-[9px] uppercase tracking-widest">
-                      N/A
-                    </div>
-                  )}
-                </button>
+                  <button
+                    type="button"
+                    aria-label={project.title}
+                    aria-current={isSelected ? "true" : undefined}
+                    tabIndex={isSelected ? 0 : -1}
+                    onClick={() => select(index)}
+                    className={`relative block aspect-[16/10] w-full cursor-pointer overflow-hidden rounded-sm transition-[scale,opacity] duration-200 ease-out ${
+                      isSelected
+                        ? "scale-135 opacity-100 shadow-[0_10px_30px_rgba(0,0,0,0.9)]"
+                        : "scale-90 opacity-35 hover:scale-95 hover:opacity-75"
+                    }`}
+                  >
+                    {isVideoUrl(project.thumbnail) ? (
+                      <video
+                        src={getOptimizedVideoUrl(project.thumbnail, { width: 320 })}
+                        muted
+                        playsInline
+                        preload="metadata"
+                        className="pointer-events-none h-full w-full object-cover"
+                      />
+                    ) : project.thumbnail ? (
+                      <Image
+                        src={getOptimizedImageUrl(project.thumbnail, { width: 250, quality: 75 })}
+                        alt=""
+                        fill
+                        sizes="144px"
+                        loading="eager"
+                        className="pointer-events-none object-cover"
+                        draggable={false}
+                      />
+                    ) : (
+                      <div className="flex h-full w-full items-center justify-center bg-zinc-900 text-[9px] uppercase tracking-widest text-zinc-600">
+                        N/A
+                      </div>
+                    )}
+                  </button>
+                </LoopItem>
               );
             })}
           </div>
         </div>
       </div>
-
-      <style>{`
-        * {
-          scrollbar-width: none !important;
-        }
-        *::-webkit-scrollbar {
-          display: none !important;
-          width: 0 !important;
-          height: 0 !important;
-        }
-
-        .no-scrollbar::-webkit-scrollbar {
-          display: none !important;
-        }
-
-        .no-scrollbar {
-          -ms-overflow-style: none !important;
-          scrollbar-width: none !important;
-        }
-
-        @keyframes titleIn {
-          from {
-            opacity: 0;
-            transform: translateY(45px);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0);
-          }
-        }
-
-        .animate-title-in {
-          animation: titleIn 900ms cubic-bezier(0.16, 1, 0.3, 1);
-        }
-
-        @keyframes subtitleIn {
-          from {
-            opacity: 0;
-            transform: translateY(45px);
-          }
-          to {
-            opacity: 1;
-            transform: translateY(0);
-          }
-        }
-
-        .animate-subtitle-in {
-          animation: subtitleIn 900ms cubic-bezier(0.16, 1, 0.3, 1) 350ms both;
-        }
-      `}</style>
     </main>
   );
 }
