@@ -3,7 +3,8 @@
 import React, { useState, useEffect, useRef } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { useParams } from "next/navigation";
+import { useParams, useRouter } from "next/navigation";
+import { ArrowLeft, ArrowRight } from "lucide-react";
 import {
   isVideoUrl,
   parseYouTubeId,
@@ -16,6 +17,12 @@ interface GalleryItem {
   imageUrl: string;
   colSpan?: string;
   aspectRatio?: string;
+}
+
+interface ProjectSummary {
+  id: string;
+  slug: string;
+  title: string;
 }
 
 interface ProjectData {
@@ -37,8 +44,10 @@ interface ProjectData {
 export default function ProjectDetailPage() {
   const params = useParams<{ slug: string; id: string }>();
   const { slug, id } = params;
+  const router = useRouter();
 
   const [project, setProject] = useState<ProjectData | null>(null);
+  const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [lightbox, setLightbox] = useState<string | null>(null);
   const [videoModalOpen, setVideoModalOpen] = useState(false);
@@ -46,23 +55,52 @@ export default function ProjectDetailPage() {
   const [showContent, setShowContent] = useState(false);
   const [showTopBtn, setShowTopBtn] = useState(false);
 
+  // Use the category's display order, even when the detail URL uses a UUID.
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`/api/work-projects/${encodeURIComponent(slug)}`, {
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (Array.isArray(data)) setProjects(data);
+      })
+      .catch(() => {
+        // A missing category list should not prevent viewing the project.
+      });
+    return () => controller.abort();
+  }, [slug]);
+
+  const index = projects.findIndex((item) => item.id === project?.id);
+  const count = projects.length;
+  const canNavigate = count > 1 && index >= 0;
+  const previous = canNavigate ? projects[(index + count - 1) % count] : null;
+  const next = canNavigate ? projects[(index + 1) % count] : null;
+  const projectHref = (item: ProjectSummary) =>
+    `/work/${encodeURIComponent(slug)}/${encodeURIComponent(item.slug || item.id)}`;
+  const previousHref = previous && projectHref(previous);
+  const nextHref = next && projectHref(next);
+
   useEffect(() => {
     if (!id) return;
-    fetch(`/api/work-projects/detail/${encodeURIComponent(id)}`)
+    const controller = new AbortController();
+    fetch(`/api/work-projects/detail/${encodeURIComponent(id)}`, {
+      signal: controller.signal,
+    })
       .then((res) => (res.ok ? res.json() : null))
+      .catch(() => null)
       .then((data) => {
-        if (data) {
-          setProject(data);
-        }
+        if (controller.signal.aborted) return;
+        setRevealed(false);
+        setShowContent(false);
+        setProject(data);
         setLoading(false);
-      })
-      .catch(() => setLoading(false));
+      });
+    return () => controller.abort();
   }, [id]);
 
   useEffect(() => {
     if (!loading && project) {
-      setRevealed(false);
-      setShowContent(false);
       const t1 = setTimeout(() => setRevealed(true), 60);
       const t2 = setTimeout(() => setShowContent(true), 750);
       return () => {
@@ -77,11 +115,23 @@ export default function ProjectDetailPage() {
       if (e.key === "Escape") {
         setLightbox(null);
         setVideoModalOpen(false);
+        return;
       }
+      if (
+        lightbox || videoModalOpen || e.defaultPrevented || e.repeat ||
+        e.altKey || e.ctrlKey || e.metaKey || e.shiftKey ||
+        (e.target instanceof HTMLElement &&
+          (e.target.isContentEditable || e.target.matches("input, textarea, select, video")))
+      ) return;
+      const href = e.key === "ArrowLeft" ? previousHref
+        : e.key === "ArrowRight" ? nextHref : null;
+      if (!href) return;
+      e.preventDefault();
+      router.push(href);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, [lightbox, videoModalOpen, previousHref, nextHref, router]);
 
   useEffect(() => {
     const onScroll = () => setShowTopBtn(window.scrollY > 600);
@@ -123,14 +173,56 @@ export default function ProjectDetailPage() {
     project.gifUrl ||
     "/placeholder.jpg";
 
+  const projectNavigation = (showTitles = false) =>
+    previous && next && previousHref && nextHref ? (
+      <nav
+        aria-label="Project navigation"
+        className={`flex items-center justify-between ${showTitles ? "w-full gap-8" : "gap-2 sm:gap-5"}`}
+      >
+        <Link
+          href={previousHref}
+          rel="prev"
+          aria-label={`Previous project, ${previous.title}`}
+          title={previous.title}
+          className="group flex min-h-11 min-w-0 flex-1 flex-col items-start justify-center gap-1 text-zinc-300 transition-colors hover:text-white"
+        >
+          <span className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.2em] sm:text-[11px]">
+            <ArrowLeft aria-hidden="true" size={17} className="transition-transform group-hover:-translate-x-1" />
+            Prev
+          </span>
+          {showTitles && <span className="max-w-full truncate text-sm font-semibold sm:text-lg">{previous.title}</span>}
+        </Link>
+        {!showTitles && (
+          <span className="flex gap-1.5 font-mono text-[11px] tabular-nums text-white sm:text-xs">
+            {String(index + 1).padStart(2, "0")}
+            <span className="text-red-500">/</span>
+            <span className="text-zinc-400">{String(count).padStart(2, "0")}</span>
+          </span>
+        )}
+        <Link
+          href={nextHref}
+          rel="next"
+          aria-label={`Next project, ${next.title}`}
+          title={next.title}
+          className="group flex min-h-11 min-w-0 flex-1 flex-col items-end justify-center gap-1 text-zinc-300 transition-colors hover:text-white"
+        >
+          <span className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.2em] sm:text-[11px]">
+            Next
+            <ArrowRight aria-hidden="true" size={17} className="transition-transform group-hover:translate-x-1" />
+          </span>
+          {showTitles && <span className="max-w-full truncate text-sm font-semibold sm:text-lg">{next.title}</span>}
+        </Link>
+      </nav>
+    ) : null;
+
   return (
     <div className="min-h-[100dvh] w-full bg-black text-white selection:bg-white selection:text-black overflow-x-hidden">
       {/* HERO SECTION */}
       <div
-        className={`${W} pt-10 sm:pt-12 md:pt-14 pb-4 sm:pb-6 flex flex-col justify-center items-center overflow-hidden min-h-0 md:min-h-[100dvh]`}
+        className={`${W} pt-16 sm:pt-20 pb-4 sm:pb-6 flex flex-col justify-center items-center overflow-hidden min-h-0 md:min-h-[100dvh]`}
       >
         {/* BACK TO CATEGORY BUTTON */}
-        <div className="w-full mx-auto mb-1.5 sm:mb-2 flex items-center">
+        <div className="w-full mx-auto mb-1.5 sm:mb-2 flex min-h-11 items-center justify-between gap-2">
           <Link
             href={`/work/${slug || ""}`}
             className="group inline-flex items-center gap-2 font-mono text-[10px] sm:text-[11px] tracking-[0.25em] text-zinc-400 hover:text-white transition-all uppercase py-1"
@@ -140,6 +232,7 @@ export default function ProjectDetailPage() {
             </span>
             <span>BACK</span>
           </Link>
+          {projectNavigation()}
         </div>
 
         <section
@@ -304,7 +397,7 @@ export default function ProjectDetailPage() {
       {/* BENTO BOX GALLERY */}
       {project.gallery && project.gallery.length > 0 && (
         <section
-          className={`${W} pb-20 sm:pb-28 md:pb-36 pt-4 sm:pt-8 md:pt-12`}
+          className={`${W} pb-28 md:pb-36 pt-4 sm:pt-8 md:pt-12`}
         >
           <div className="w-full h-[1px] bg-white/[0.08] mb-4 sm:mb-8" />
 
@@ -326,7 +419,8 @@ export default function ProjectDetailPage() {
             })}
           </div>
 
-          <div className="w-full h-[1px] bg-white/[0.08] mt-12 sm:mt-16" />
+          <div className="w-full h-[1px] bg-white/[0.08] mt-8 sm:mt-12 mb-5" />
+          {projectNavigation(true)}
         </section>
       )}
 
